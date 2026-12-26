@@ -1,0 +1,113 @@
+name: PR CI — Lint, Test & Docker Size Budget
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-ci:
+    name: Backend Lint, Test & Docker Build
+    runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand(\"ping\").ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Lint backend
+        working-directory: backend
+        run: npm run lint
+
+      - name: Run backend tests
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          APP_ENV: test
+          LOG_LEVEL: silent
+          MONGODB_URI: mongodb://127.0.0.1:27017/crunchy_t4_ci
+        run: npm test
+
+      - name: Build multi-stage backend image & check size budget (< 200 MB)
+        run: |
+          docker build \
+            --build-arg APP_VERSION=ci \
+            --build-arg GIT_SHA=${{ github.sha }} \
+            -t crunchy-t4-backend:pr-${{ github.event.number }} \
+            ./backend
+          SIZE_BYTES=$(docker image inspect crunchy-t4-backend:pr-${{ github.event.number }} --format='{{.Size}}')
+          SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
+          echo "Backend image size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
+          if [ "$SIZE_BYTES" -gt 209715200 ]; then
+            echo "ERROR: Backend image (${SIZE_MB} MB) exceeded 200 MB budget!"
+            exit 1
+          fi
+
+      - name: Verify no .env secrets leaked into backend image
+        run: |
+          if docker run --rm crunchy-t4-backend:pr-${{ github.event.number }} ls -la /app/.env 2>/dev/null; then
+            echo "ERROR: .env file found inside Docker image!"
+            exit 1
+          fi
+          echo "Secret hygiene check passed: no .env inside image."
+
+  frontend-ci:
+    name: Frontend Lint, Test, Build & Docker Budget
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build frontend bundle
+        working-directory: frontend
+        run: npm run build
+
+      - name: Build multi-stage frontend image & check size budget (< 60 MB)
+        run: |
+          docker build -t crunchy-t4-frontend:pr-${{ github.event.number }} ./frontend
+          SIZE_BYTES=$(docker image inspect crunchy-t4-frontend:pr-${{ github.event.number }} --format='{{.Size}}')
+          SIZE_MB=$((SIZE_BYTES / 1024 / 1024))
+          echo "Frontend image size: ${SIZE_MB} MB (${SIZE_BYTES} bytes)"
+          if [ "$SIZE_BYTES" -gt 62914560 ]; then
+            echo "ERROR: Frontend image (${SIZE_MB} MB) exceeded 60 MB budget!"
+            exit 1
+          fi

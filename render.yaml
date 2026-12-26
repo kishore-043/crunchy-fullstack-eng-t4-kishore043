@@ -1,0 +1,80 @@
+services:
+  # ==========================================
+  # STAGING ENVIRONMENT
+  # ==========================================
+  - type: web
+    name: crunchy-t4-backend-staging
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: false # Driven by GitHub Actions after CI passes
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: staging
+      - key: PORT
+        value: "5000"
+      - key: LOG_LEVEL
+        value: info
+      - key: ERROR_RATE_THRESHOLD_PCT
+        value: "5"
+      - key: ERROR_RATE_MIN_REQUESTS
+        value: "10"
+      - key: MONGODB_URI
+        sync: false # Set in Render Secret Store
+      - key: CORS_ORIGIN
+        sync: false # Set to staging frontend URL in Render
+      - key: ALERT_WEBHOOK_URL
+        sync: false # Discord/Slack/BetterStack webhook in Render Secret Store
+
+  - type: web
+    name: crunchy-t4-frontend-staging
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: false
+
+  # ==========================================
+  # PRODUCTION ENVIRONMENT (Manual Promotion Only)
+  # ==========================================
+  - type: web
+    name: crunchy-t4-backend-prod
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: false # Strictly gated behind GitHub 'production' approval
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_ENV
+        value: production
+      - key: PORT
+        value: "5000"
+      - key: LOG_LEVEL
+        value: info
+      - key: ERROR_RATE_THRESHOLD_PCT
+        value: "5"
+      - key: ERROR_RATE_MIN_REQUESTS
+        value: "10"
+      - key: MONGODB_URI
+        sync: false # Set separate Production DB URI in Render Secret Store
+      - key: CORS_ORIGIN
+        sync: false # Set to production frontend URL in Render
+      - key: ALERT_WEBHOOK_URL
+        sync: false # Set production alerting webhook in Render Secret Store
+
+  - type: web
+    name: crunchy-t4-frontend-prod
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: false

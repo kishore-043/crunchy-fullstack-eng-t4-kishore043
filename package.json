@@ -1,0 +1,21 @@
+{
+  "name": "crunchy-fullstack-eng-t4-kishore043",
+  "version": "1.0.0",
+  "description": "Deploy like a team, not a person - Task 4",
+  "private": true,
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev:local",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "lint:backend": "npm --prefix backend run lint",
+    "lint:frontend": "npm --prefix frontend run lint",
+    "lint": "npm run lint:backend && npm run lint:frontend",
+    "test:backend": "npm --prefix backend test",
+    "test:frontend": "npm --prefix frontend test",
+    "test": "npm run test:backend && npm run test:frontend",
+    "build:frontend": "npm --prefix frontend run build",
+    "compose:up": "docker compose up --build -d",
+    "compose:down": "docker compose down"
+  },
+  "author": "Kishore T",
+  "license": "ISC"
+}

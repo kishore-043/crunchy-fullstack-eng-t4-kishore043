@@ -1,0 +1,89 @@
+name: Emergency Rollback (< 5 min SLA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment to roll back
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      target_sha:
+        description: Known-good Git commit SHA to restore (40-char or short SHA pushed to GHCR)
+        required: true
+        type: string
+      reason:
+        description: Incident reason for audit log
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  BACKEND_IMAGE: ghcr.io/${{ github.repository_owner }}/crunchy-t4-backend
+  FRONTEND_IMAGE: ghcr.io/${{ github.repository_owner }}/crunchy-t4-frontend
+
+jobs:
+  rollback:
+    name: Rollback ${{ inputs.environment }} to ${{ inputs.target_sha }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Record rollback start time
+        id: timer
+        run: echo "START_TS=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Retag known-good SHA image to target environment tag
+        run: |
+          docker pull "${{ env.BACKEND_IMAGE }}:${{ inputs.target_sha }}"
+          docker tag "${{ env.BACKEND_IMAGE }}:${{ inputs.target_sha }}" "${{ env.BACKEND_IMAGE }}:${{ inputs.environment }}"
+          docker push "${{ env.BACKEND_IMAGE }}:${{ inputs.environment }}"
+
+          docker pull "${{ env.FRONTEND_IMAGE }}:${{ inputs.target_sha }}"
+          docker tag "${{ env.FRONTEND_IMAGE }}:${{ inputs.target_sha }}" "${{ env.FRONTEND_IMAGE }}:${{ inputs.environment }}"
+          docker push "${{ env.FRONTEND_IMAGE }}:${{ inputs.environment }}"
+
+      - name: Trigger Render Redeploy for ${{ inputs.environment }}
+        run: |
+          if [ "${{ inputs.environment }}" = "staging" ]; then
+            HOOK_BACK="${{ secrets.RENDER_STAGING_BACKEND_HOOK }}"
+            HOOK_FRONT="${{ secrets.RENDER_STAGING_FRONTEND_HOOK }}"
+          else
+            HOOK_BACK="${{ secrets.RENDER_PROD_BACKEND_HOOK }}"
+            HOOK_FRONT="${{ secrets.RENDER_PROD_FRONTEND_HOOK }}"
+          fi
+
+          if [ -z "$HOOK_BACK" ]; then
+            echo "::error::Missing Render deploy hook secret for ${{ inputs.environment }}"
+            exit 1
+          fi
+          curl -fsSL -X POST "$HOOK_BACK"
+          if [ -n "$HOOK_FRONT" ]; then
+            curl -fsSL -X POST "$HOOK_FRONT"
+          fi
+
+      - name: Verify rolled-back /health and /ready
+        env:
+          TARGET_URL: ${{ inputs.environment == 'staging' && vars.STAGING_BACKEND_URL || vars.PROD_BACKEND_URL }}
+        run: |
+          if [ -n "$TARGET_URL" ]; then
+            node scripts/verify-deploy.mjs
+          fi
+          END_TS=$(date +%s)
+          ELAPSED=$((END_TS - START_TS))
+          echo "Rollback to ${{ inputs.target_sha }} completed in ${ELAPSED}s (Reason: ${{ inputs.reason }})"
